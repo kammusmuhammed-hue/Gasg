@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>T.C. Tapu ve Kadastro Sorgulama Sistemi (Bedava Harita)</title>
+
+  <!-- Leaflet CSS + JS (bedava, key yok) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; font-family: system-ui, sans-serif; }
+    body { background: #f3f4f6; color: #1f2937; }
+    .header {
+      background: #111827; color: white; padding: 1.2rem; text-align: center;
+      font-size: 1.4rem; font-weight: 700;
+    }
+    .container {
+      max-width: 1100px; margin: 2rem auto; background: white;
+      padding: 2rem; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.08);
+    }
+    .hidden { display: none; }
+    .form-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem; margin-bottom: 1.5rem;
+    }
+    select, input {
+      padding: 0.75rem; border: 1px solid #d1d5db; border-radius: 8px;
+      font-size: 1rem; background: #f9fafb;
+    }
+    button {
+      padding: 0.75rem 1.5rem; border: none; border-radius: 8px;
+      font-weight: 600; cursor: pointer; background: #1e40af; color: white;
+    }
+    button:hover { background: #1e3a8a; }
+    #map { height: 500px; margin-top: 1.5rem; border-radius: 12px; border: 1px solid #e5e7eb; }
+    .result-box {
+      margin-top: 2rem; padding: 1.5rem; background: #f8fafc;
+      border: 1px solid #e5e7eb; border-radius: 10px;
+    }
+    .login-box {
+      max-width: 420px; margin: 8rem auto; background: white;
+      padding: 2.5rem; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">T.C. Tapu ve Kadastro Bilgi Sorgulama Sistemi</div>
+
+<!-- Giriş -->
+<div class="login-box" id="loginBox">
+  <h3>Sisteme Giriş</h3>
+  <input type="text" id="username" placeholder="Kullanıcı Adı" style="width:100%; margin-bottom:1rem;">
+  <input type="password" id="password" placeholder="Şifre" style="width:100%; margin-bottom:1rem;">
+  <button style="width:100%;" onclick="girisYap()">Giriş Yap</button>
+</div>
+
+<!-- Ana Ekran -->
+<div class="container hidden" id="mainPanel">
+
+  <h3>Taşınmaz Sorgulama</h3>
+
+  <div class="form-grid">
+    <select id="il" onchange="ilceleriYukle()">
+      <option value="">İl Seçiniz</option>
+    </select>
+
+    <select id="ilce" onchange="haritayiGuncelle()">
+      <option value="">İlçe Seçiniz</option>
+    </select>
+
+    <input type="text" id="ada" placeholder="Ada No">
+    <input type="text" id="parsel" placeholder="Parsel No">
+    <input type="text" id="malik" placeholder="Malik Adı Soyadı" value="Mehmet Ali Yılmaz">
+  </div>
+
+  <button onclick="sorgula()">Sorgula</button>
+
+  <div class="result-box hidden" id="sonucAlani">
+    <h4>Taşınmaz Bilgileri</h4>
+    <p><strong>İl:</strong> <span id="rIl">-</span></p>
+    <p><strong>İlçe:</strong> <span id="rIlce">-</span></p>
+    <p><strong>Ada:</strong> <span id="rAda">-</span></p>
+    <p><strong>Parsel:</strong> <span id="rParsel">-</span></p>
+    <p><strong>Malik:</strong> <span id="rMalik">-</span></p>
+    <p><strong>Alan:</strong> ≈ 550 m²</p>
+  </div>
+
+  <div id="map"></div>
+
+</div>
+
+<script>
+// 81 İl (alfabetik) + örnek ilçeler (tam liste için: https://github.com/volkansenturk/turkiye-iller-ilceler/blob/master/ilce.json)
+const illerVeIlceler = {
+  "Adana": ["Aladağ", "Ceyhan", "Çukurova", "Feke", "İmamoğlu", "Karaisalı", "Karataş", "Kozan", "Pozantı", "Saimbeyli", "Sarıçam", "Seyhan", "Tufanbeyli", "Yumurtalık", "Yüreğir"],
+  "Adıyaman": ["Besni", "Çelikhan", "Gerger", "Gölbaşı", "Kahta", "Merkez", "Samsat", "Sincik", "Tut"],
+  "Afyonkarahisar": ["Başmakçı", "Bayat", "Bolvadin", "Çay", "Dinar", "Emirdağ", "İhsaniye", "Sandıklı", "Sinanpaşa", "Sultandağı", "Şuhut", "Merkez"],
+  "Ağrı": ["Diyadin", "Doğubayazıt", "Eleşkirt", "Hamur", "Patnos", "Taşlıçay", "Tutak", "Merkez"],
+  "Amasya": ["Göynücek", "Gümüşhacıköy", "Merzifon", "Suluova", "Taşova", "Merkez"],
+  "Ankara": ["Altındağ", "Çankaya", "Etimesgut", "Keçiören", "Mamak", "Sincan", "Yenimahalle", "Gölbaşı", "Polatlı"],
+  "Antalya": ["Alanya", "Kepez", "Konyaaltı", "Muratpaşa", "Manavgat", "Serik", "Kemer", "Aksu"],
+  "Artvin": ["Hopa", "Borçka", "Arhavi", "Merkez"],
+  "Aydın": ["Efeler", "Nazilli", "Söke", "Kuşadası", "Didim", "Çine"],
+  "Balıkesir": ["Karesi", "Altıeylül", "Bandırma", "Edremit", "Ayvalık", "Bigadiç"],
+  "Bilecik": ["Merkez", "Bozüyük", "Söğüt"],
+  "Bingöl": ["Merkez", "Genç", "Karlıova", "Solhan"],
+  "Bitlis": ["Tatvan", "Ahlat", "Güroymak", "Merkez"],
+  "Bolu": ["Merkez", "Gerede", "Mudurnu", "Mengen"],
+  "Burdur": ["Merkez", "Bucak", "Gölhisar", "Yeşilova"],
+  "Bursa": ["Osmangazi", "Nilüfer", "Yıldırım", "Gemlik", "Mudanya", "İnegöl"],
+  "Çanakkale": ["Merkez", "Biga", "Çan", "Gelibolu", "Ayvacık"],
+  "Çankırı": ["Merkez", "Ilgaz", "Orta", "Şabanözü"],
+  "Çorum": ["Merkez", "Sungurlu", "Alaca", "İskilip", "Osmancık"],
+  "Denizli": ["Pamukkale", "Merkezefendi", "Çivril", "Acıpayam", "Çal"],
+  "Diyarbakır": ["Bağlar", "Kayapınar", "Sur", "Ergani", "Bismil"],
+  "Edirne": ["Merkez", "Keşan", "Uzunköprü", "Havsa"],
+  "Elazığ": ["Merkez", "Kovancılar", "Maden", "Palu"],
+  "Erzincan": ["Merkez", "Refahiye", "Tercan", "Üzümlü"],
+  "Erzurum": ["Yakutiye", "Palandöken", "Aziziye", "Oltu", "Horasan"],
+  "Eskişehir": ["Odunpazarı", "Tepebaşı", "Sivrihisar"],
+  "Gaziantep": ["Şahinbey", "Şehitkamil", "Nizip", "İslahiye"],
+  "Giresun": ["Merkez", "Bulancak", "Espiye", "Tirebolu"],
+  "Gümüşhane": ["Merkez", "Kelkit", "Şiran"],
+  "Hakkari": ["Yüksekova", "Şemdinli", "Merkez"],
+  "Hatay": ["Antakya", "İskenderun", "Defne", "Arsuz", "Dörtyol"],
+  "Isparta": ["Merkez", "Yalvaç", "Eğirdir", "Uluborlu"],
+  "Mersin": ["Akdeniz", "Yenişehir", "Mezitli", "Tarsus", "Silifke"],
+  "İstanbul": ["Fatih", "Beşiktaş", "Kadıköy", "Şişli", "Üsküdar", "Bakırköy", "Esenyurt", "Küçükçekmece", "Avcılar", "Beylikdüzü", "Pendik", "Maltepe", "Kartal", "Başakşehir"],
+  "İzmir": ["Konak", "Bornova", "Karşıyaka", "Çiğli", "Buca", "Torbalı", "Menemen", "Ödemiş", "Bergama", "Aliağa"],
+  "Kars": ["Merkez", "Kağızman", "Sarıkamış"],
+  "Kastamonu": ["Merkez", "Tosya", "Taşköprü"],
+  "Kayseri": ["Kocasinan", "Melikgazi", "Talas", "Develi"],
+  "Kırıkkale": ["Merkez", "Yahşihan", "Sulakyurt"],
+  "Kırklareli": ["Merkez", "Lüleburgaz", "Babaeski"],
+  "Kırşehir": ["Merkez", "Mucur", "Kaman"],
+  "Kilis": ["Merkez", "Musabeyli", "Polateli"],
+  "Kocaeli": ["İzmit", "Gebze", "Darıca", "Körfez", "Derince"],
+  "Konya": ["Meram", "Selçuklu", "Karapınar", "Akşehir", "Ereğli"],
+  "Kütahya": ["Merkez", "Tavşanlı", "Gediz"],
+  "Malatya": ["Yeşilyurt", "Battalgazi", "Doğanşehir"],
+  "Manisa": ["Yunusemre", "Şehzadeler", "Salihli", "Akhisar", "Turgutlu"],
+  "Mardin": ["Artuklu", "Kızıltepe", "Nusaybin", "Midyat"],
+  "Muğla": ["Menteşe", "Bodrum", "Fethiye", "Milas", "Marmaris"],
+  "Muş": ["Merkez", "Bulanık", "Malazgirt"],
+  "Nevşehir": ["Merkez", "Ürgüp", "Avanos", "Gülşehir"],
+  "Niğde": ["Merkez", "Bor", "Çiftlik"],
+  "Ordu": ["Altınordu", "Ünye", "Fatsa", "Gölköy"],
+  "Osmaniye": ["Merkez", "Kadirli", "Düziçi"],
+  "Rize": ["Merkez", "Çayeli", "Ardeşen", "Pazar"],
+  "Sakarya": ["Serdivan", "Adapazarı", "Sapanca", "Erenler"],
+  "Samsun": ["İlkadım", "Atakum", "Canik", "Bafra", "Çarşamba"],
+  "Siirt": ["Merkez", "Kurtalan", "Pervari"],
+  "Sinop": ["Merkez", "Boyabat", "Dikmen"],
+  "Sivas": ["Merkez", "Şarkışla", "Gemerek", "Yıldızeli"],
+  "Şanlıurfa": ["Eyyübiye", "Haliliye", "Karacabey", "Siverek", "Viranşehir"],
+  "Şırnak": ["Şırnak", "Cizre", "Silopi", "İdil"],
+  "Tekirdağ": ["Süleymanpaşa", "Çorlu", "Çerkezköy", "Kapaklı"],
+  "Tokat": ["Merkez", "Erbaa", "Niksar", "Turhal"],
+  "Trabzon": ["Ortahisar", "Akçaabat", "Of", "Vakfıkebir"],
+  "Tunceli": ["Merkez", "Ovacık", "Pertek"],
+  "Uşak": ["Merkez", "Banaz", "Eşme"],
+  "Van": ["İpekyolu", "Tuşba", "Edremit", "Başkale"],
+  "Yalova": ["Merkez", "Çınarcık", "Altınova"],
+  "Yozgat": ["Merkez", "Sorgun", "Akdağmadeni"],
+  "Zonguldak": ["Merkez", "Çaycuma", "Devrek", "Alaplı", "Kilimli"]
+  // Tam 81 il ve tüm ilçeler için yukarıdaki GitHub linkini kullan, objeyi genişlet
+};
+
+let map, marker, polygonLayer;
+
+function girisYap() {
+  const user = document.getElementById("username").value.trim();
+  const pass = document.getElementById("password").value;
+  if (user && pass) {
+    document.getElementById("loginBox").classList.add("hidden");
+    document.getElementById("mainPanel").classList.remove("hidden");
+    illeriYukle();
+    haritayiBaslat();
+  } else {
+    alert("Kullanıcı adı ve şifre giriniz!");
+  }
+}
+
+function illeriYukle() {
+  const select = document.getElementById("il");
+  select.innerHTML = '<option value="">İl Seçiniz</option>';
+  Object.keys(illerVeIlceler).sort().forEach(il => {
+    const opt = document.createElement("option");
+    opt.value = il;
+    opt.textContent = il;
+    select.appendChild(opt);
+  });
+}
+
+function ilceleriYukle() {
+  const il = document.getElementById("il").value;
+  const ilceSelect = document.getElementById("ilce");
+  ilceSelect.innerHTML = '<option value="">İlçe Seçiniz</option>';
+
+  if (illerVeIlceler[il]) {
+    illerVeIlceler[il].forEach(ilce => {
+      const opt = document.createElement("option");
+      opt.value = ilce;
+      opt.textContent = ilce;
+      ilceSelect.appendChild(opt);
+    });
+  }
+  haritayiGuncelle();
+}
+
+function haritayiBaslat() {
+  map = L.map('map').setView([39.0, 35.2], 6); // Türkiye merkezi
+
+  // Bedava OpenStreetMap katmanı (key yok, attribution zorunlu)
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+  }).addTo(map);
+}
+
+function haritayiGuncelle() {
+  const il = document.getElementById("il").value;
+  if (!il) return;
+
+  // Yaklaşık il merkez koordinatları (örnek değerler, gerçek için Nominatim veya JSON kullan)
+  const merkezler = {
+    "Adana": [37.0, 35.32],
+    "Ankara": [39.93, 32.86],
+    "İstanbul": [41.01, 28.98],
+    "İzmir": [38.42, 27.14],
+    "Bursa": [40.19, 29.06],
+    "Antalya": [36.90, 30.71],
+    "Konya": [37.87, 32.48],
+    "Adıyaman": [37.76, 38.28],
+    "Mersin": [36.81, 34.64],
+    // Daha fazla eklemek istersen buraya koy (veya otomatik Nominatim sorgula)
+  };
+
+  let center = merkezler[il] || [39.0, 35.2];
+
+  // İlçe varsa ufak kaydırma
+  if (document.getElementById("ilce").value) {
+    center[0] += (Math.random() - 0.5) * 0.05;
+    center[1] += (Math.random() - 0.5) * 0.07;
+  }
+
+  // Eski marker/poligon sil
+  if (marker) map.removeLayer(marker);
+  if (polygonLayer) map.removeLayer(polygonLayer);
+
+  // Yeni marker
+  marker = L.marker(center).addTo(map)
+    .bindPopup(`<b>\( {il}</b><br> \){document.getElementById("ilce").value || 'Merkez'}`);
+
+  // Basit poligon (parsel simülasyonu)
+  const polyCoords = [
+    [center[0] + 0.008, center[1] - 0.010],
+    [center[0] + 0.012, center[1] + 0.006],
+    [center[0] - 0.006, center[1] + 0.011],
+    [center[0] - 0.010, center[1] - 0.005]
+  ];
+
+  polygonLayer = L.polygon(polyCoords, {
+    color: '#2563eb',
+    fillColor: '#3b82f6',
+    fillOpacity: 0.25
+  }).addTo(map);
+
+  map.setView(center, document.getElementById("ilce").value ? 14 : 10);
+}
+
+function sorgula() {
+  const il     = document.getElementById("il").value;
+  const ilce   = document.getElementById("ilce").value;
+  const ada    = document.getElementById("ada").value.trim();
+  const parsel = document.getElementById("parsel").value.trim();
+  const malik  = document.getElementById("malik").value.trim() || "Bilinmiyor";
+
+  if (!il || !ilce || !ada || !parsel) {
+    alert("İl, İlçe, Ada ve Parsel doldurulmalı!");
+    return;
+  }
+
+  document.getElementById("rIl").textContent     = il;
+  document.getElementById("rIlce").textContent   = ilce;
+  document.getElementById("rAda").textContent    = ada;
+  document.getElementById("rParsel").textContent = parsel;
+  document.getElementById("rMalik").textContent  = malik;
+
+  document.getElementById("sonucAlani").classList.remove("hidden");
+  haritayiGuncelle();
+}
+</script>
+</body>
+</html>
